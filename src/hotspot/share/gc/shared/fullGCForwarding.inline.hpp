@@ -30,6 +30,7 @@
 #include "nmt/memTag.hpp"
 #include "oops/markWord.hpp"
 #include "oops/oop.inline.hpp"
+#include "runtime/os.hpp"
 #include "utilities/concurrentHashTable.inline.hpp"
 #include "utilities/fastHash.hpp"
 #include "utilities/macros.hpp"
@@ -275,12 +276,12 @@ void FullGCForwardingImpl<BITS>::end() {
 #ifndef PRODUCT
   if (log_is_enabled(Info, gc)) {
     size_t fallback_table_size = _fallback_table != nullptr ? _fallback_table->get_mem_size(Thread::current()) : 0;
-    char fallback_ratio[32];
+    char ratio_buf[32];
+    const char* fallback_ratio = "n/a";
     if (_num_fallback_forwardings != 0) {
-      (void) os::snprintf(fallback_ratio, sizeof(fallback_ratio), "%f",
+      (void) os::snprintf(ratio_buf, sizeof(ratio_buf), "%.2f",
                           static_cast<float>(_num_forwardings) / static_cast<float>(_num_fallback_forwardings));
-    } else {
-      (void) os::snprintf(fallback_ratio, sizeof(fallback_ratio), "n/a");
+      fallback_ratio = ratio_buf;
     }
     log_info(gc)("Total forwardings: " UINT64_FORMAT ", fallback forwardings: " UINT64_FORMAT
                   ", ratio: %s, memory used by fallback table: %zu%s, memory used by bases table: %zu%s",
