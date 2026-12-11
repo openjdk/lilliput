@@ -389,7 +389,7 @@ void PSParallelCompactNew::setup_regions_parallel() {
     HeapWord* sp_end = space->end();
     HeapWord* sp_top = space->top();
     while (addr < sp_end) {
-      HeapWord* end = MIN2(align_up(addr + region_size_words, region_size_words), space->end());
+      HeapWord* end = MIN2(align_up(addr + 1, region_size_words * HeapWordSize), space->end());
       HeapWord* large_obj_start = nullptr;
       HeapWord* large_obj_end = nullptr;
       if (addr < sp_top) {
@@ -460,9 +460,8 @@ size_t PSParallelCompactNew::calculate_region_size() {
   }
 
   // Per-worker region count for dynamic region sizing
-  static const uint REGIONS_PER_WORKER = 20;  // Based on 5% boundary waste threshold
   const uint max_workers = ParallelScavengeHeap::heap()->workers().max_workers();
-  const size_t total_regions_count = (size_t)max_workers * REGIONS_PER_WORKER;
+  const size_t total_regions_count = (size_t)max_workers * ParallelCompactRegionsPerWorker;
   const size_t dynamic_region_size_words = total_heap_words / total_regions_count;
   return round_up_power_of_2(MAX2(dynamic_region_size_words, FLOOR_REGION_SIZE_WORDS));
 }
