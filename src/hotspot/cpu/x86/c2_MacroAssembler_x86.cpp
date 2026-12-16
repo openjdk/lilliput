@@ -2988,7 +2988,6 @@ void C2_MacroAssembler::string_indexof(Register str1, Register str2,
         load_unsigned_byte(result, Address(str2, 0));
         movdl(vec, result); // move 32 bits
       } else if (ae == StrIntrinsicNode::LL && int_cnt2 == 3) {  // Three bytes
-        // Not enough header space in 32-bit VM: 12+3 = 15.
         movl(result, Address(str2, -1));
         shrl(result, 8);
         movdl(vec, result); // move 32 bits
@@ -2999,20 +2998,22 @@ void C2_MacroAssembler::string_indexof(Register str1, Register str2,
         movdl(vec, Address(str2, 0)); // move 32 bits
       } else if (ae != StrIntrinsicNode::UL && int_cnt2 == (8>>scale2)) { // Four chars
         movq(vec, Address(str2, 0));  // move 64 bits
-      } else { // cnt2 = { 3, 5, 6, 7 } || (ae == StrIntrinsicNode::UL && cnt2 ={2, ..., 7})
-        // Array header size is 12 bytes in 32-bit VM
-        // + 6 bytes for 3 chars == 18 bytes,
-        // enough space to load vec and shift.
-        assert(HeapWordSize*TypeArrayKlass::header_size() >= 12,"sanity");
+      } else {
+        // The below load may read up to 7 bytes before the array data
+        assert(arrayOopDesc::base_offset_in_bytes(T_BYTE) >= 8, "Requires at least 8 bytes preceding the array data");
         if (ae == StrIntrinsicNode::UL) {
           int tail_off = int_cnt2-8;
           pmovzxbw(vec, Address(str2, tail_off));
           psrldq(vec, -2*tail_off);
-        }
-        else {
+        } else {
           int tail_off = int_cnt2*(1<<scale2);
-          movdqu(vec, Address(str2, tail_off-16));
-          psrldq(vec, 16-tail_off);
+          if (tail_off <= 8) {
+            movq(vec, Address(str2, tail_off-8));
+            psrldq(vec, 8-tail_off);
+          } else {
+            movdqu(vec, Address(str2, tail_off-16));
+            psrldq(vec, 16-tail_off);
+          }
         }
       }
     } else { // not constant substring
