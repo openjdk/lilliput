@@ -128,20 +128,13 @@ class FullGCForwardingImpl : public AllStatic {
 
   // How many bits we use for the offset in the target window.
   static constexpr int NUM_OFFSET_BITS = AVAILABLE_LOW_BITS - OFFSET_BITS_SHIFT;
-
-  // SOURCE_BLOCK_BITS is the number of bits to address offsets in the source block.
-  // This is smaller than the target window's offset bits to avoid pathological cases
-  // when objects are expanded to hold compact identity hash-codes.
-  static constexpr int SOURCE_BLOCK_BITS = NUM_OFFSET_BITS - 1;
-  static constexpr size_t BLOCK_SIZE_WORDS = 1ll << SOURCE_BLOCK_BITS;
-  static constexpr int BLOCK_SIZE_BYTES_SHIFT = SOURCE_BLOCK_BITS + LogHeapWordSize;
   static constexpr size_t MAX_OFFSET = (1LL << NUM_OFFSET_BITS) - 2;
   static constexpr uintptr_t OFFSET_MASK = right_n_bits(NUM_OFFSET_BITS) << OFFSET_BITS_SHIFT;
 
   // This offset bit-pattern indicates that the actual mapping is handled by the
   // fallback-table. This also implies that this cannot be used as a valid offset,
-  // and we must also use the fallback-table for mappings to the last word of a
-  // block.
+  // and we must also use the fallback-table for mappings to the last offset in the
+  // target window.
   static constexpr uintptr_t FALLBACK_PATTERN = right_n_bits(NUM_OFFSET_BITS);
   static constexpr uintptr_t FALLBACK_PATTERN_IN_PLACE = FALLBACK_PATTERN << OFFSET_BITS_SHIFT;
 
@@ -152,7 +145,7 @@ class FullGCForwardingImpl : public AllStatic {
 
   static size_t         _heap_start_region_bias;
   static size_t         _num_regions;
-  static uintptr_t      _region_mask;
+  static int            _block_size_bytes_shift;
 
   // The target base table memory.
   static HeapWord**     _bases_table;
