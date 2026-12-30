@@ -48,7 +48,7 @@ size_t FullGCForwardingImpl<BITS>::_heap_start_region_bias = 0;
 template <int BITS>
 size_t FullGCForwardingImpl<BITS>::_num_regions = 0;
 template <int BITS>
-uintptr_t FullGCForwardingImpl<BITS>::_region_mask = 0;
+int FullGCForwardingImpl<BITS>::_block_size_bytes_shift = 0;
 template <int BITS>
 HeapWord** FullGCForwardingImpl<BITS>::_biased_bases = nullptr;
 template <int BITS>
@@ -71,7 +71,7 @@ bool FullGCForwardingImpl<BITS>::is_forwarded(oop obj) {
 
 template <int BITS>
 size_t FullGCForwardingImpl<BITS>::biased_region_index_containing(HeapWord* addr) {
-  return reinterpret_cast<uintptr_t>(addr) >> BLOCK_SIZE_BYTES_SHIFT;
+  return reinterpret_cast<uintptr_t>(addr) >> _block_size_bytes_shift;
 }
 
 template <int BITS>
@@ -225,14 +225,21 @@ public:
 template <int BITS>
 void FullGCForwardingImpl<BITS>::initialize(MemRegion heap) {
 #ifdef _LP64
+  // source_block_bits is the number of bits to address offsets in the source block.
+  // This is smaller than the target window's offset bits when compact object headers
+  // are enabled to avoid pathological cases when objects are expanded to hold compact
+  // identity hash-codes.
+  const int source_block_bits = UseCompactObjectHeaders ? NUM_OFFSET_BITS - 1 : NUM_OFFSET_BITS;
+  const size_t block_size_words = 1ll << source_block_bits;
+  const size_t rounded_heap_size = MAX2(round_up_power_of_2(heap.byte_size()) / BytesPerWord, block_size_words);
+
+  _block_size_bytes_shift = source_block_bits + LogHeapWordSize;
+
   _heap_start = heap.start();
 
-  size_t rounded_heap_size = MAX2(round_up_power_of_2(heap.byte_size()) / BytesPerWord, BLOCK_SIZE_WORDS);
+  _num_regions = rounded_heap_size / block_size_words;
 
-  _num_regions = rounded_heap_size / BLOCK_SIZE_WORDS;
-
-  _heap_start_region_bias = reinterpret_cast<uintptr_t>(_heap_start) >> BLOCK_SIZE_BYTES_SHIFT;
-  _region_mask = ~((static_cast<uintptr_t>(1) << BLOCK_SIZE_BYTES_SHIFT) - 1);
+  _heap_start_region_bias = reinterpret_cast<uintptr_t>(_heap_start) >> _block_size_bytes_shift;
 
   assert(_bases_table == nullptr, "should not be initialized yet");
   assert(_fallback_table == nullptr, "should not be initialized yet");

@@ -45,8 +45,8 @@ class FallbackTable;
  * - It forwards objects linearily, starting at the heap bottom and moving up to the top, sliding
  *   live objects towards the bottom of the heap. (The reality in parallel or regionalized GCs is a bit more
  *   complex, but conceptually it is the same.)
- * - Objects starting in any one block can only be forwarded to a memory region that is not larger than
- *   a block. (There are exceptions to this rule which are discussed below.)
+ * - Normally, objects starting in any one source block can only be forwarded to a target window no larger than
+ *   that source block. (There are exceptions to this rule which are discussed below.)
  *
  * This is an intuitive property: when we slide the compact block full of data, it can not take up more
  * memory afterwards.
@@ -66,7 +66,7 @@ class FallbackTable;
  *   32                               0
  *    [.....................OOOOOOOOOTT]
  *                                    ^------ tag-bits, indicates 'forwarded'
- *                                  ^-------- in-region offset
+ *                                  ^-------- target window offset
  *                         ^----------------- protected area, *not touched* by this code, useful for
  *                                            compressed class pointer with compact object headers
  *
@@ -82,7 +82,7 @@ class FallbackTable;
  *   1. Compute the index of the block of the "from" address.
  *   2. Load the target-base-offset of the from-block from the side-table.
  *   3. Extract the offset from the object header.
- *   4. Compute the "to" address from "to" region base and "offset"
+ *   4. Compute the "to" address from "to" target window base and "offset"
  *
  * We reserve one special value for the offset:
  *  - 111111111: Indicates an exceptional forwarding (see below), for which a fallback hash-table
@@ -94,23 +94,24 @@ class FallbackTable;
  *    1. It only affects 1 out of 512 possible offsets, in other words, 1/512th of all situations in an equal
  *       distribution.
  *    2. Forwardings are not equally-distributed, because normally we 'skip' unreachable objects,
- *       thus compacting the block. Forwardings tend to cluster at the beginning of the target region,
+ *       thus compacting the block. Forwardings tend to cluster at the beginning of the target window,
  *       and become less likely towards the end of the possible encodable target address range.
  *       Which means in reality it will be much less frequent than 1/512.
  *
  * There are several conditions when the above algorithm would be broken because the assumption that
  * 'objects from each block can only get forwarded to a region of block-size' is violated:
- * - G1 last-ditch serial compaction: there, object from a single region can be forwarded to multiple,
- *   more than two regions. G1 serial compaction is not very common - it is the last-last-ditch GC
- *   that is used when the JVM is scrambling to squeeze more space out of the heap, and at that point,
- *   ultimate performance is no longer the main concern.
- * - When forwarding hits a space (or G1/Shenandoah region) boundary, then latter objects of a block
- *   need to be forwarded to a different address range than earlier objects in the same block.
- *   This is rare.
- * - With compact identity hash-code, objects can grow, and in the worst case use up more memory in
- *   the target block than we can address. We expect that to be rare.
+ * 1. G1 last-ditch serial compaction: there, object from a single region can be forwarded to multiple,
+ *    more than two regions. G1 serial compaction is not very common - it is the last-last-ditch GC
+ *    that is used when the JVM is scrambling to squeeze more space out of the heap, and at that point,
+ *    ultimate performance is no longer the main concern.
+ * 2. When forwarding hits a space (or G1/Shenandoah region) boundary, then latter objects of a block
+ *    need to be forwarded to a different address range than earlier objects in the same block.
+ *    This is rare.
+ * 3. With compact identity hash-code, objects can grow, and in the worst case use up more memory in
+ *    the target window than we can address. To avoid this case, we use a source block that is 1/2 the
+ *    size of what can be addressed in the target window.
  *
- * To deal with that, we initialize a fallback-hashtable for storing those extra forwardings, and use a special
+ * To deal with 1 and 2, we initialize a fallback-hashtable for storing those extra forwardings, and use a special
  * offset pattern (0b11...1) to indicate that the forwardee is not encoded but should be looked-up in the hashtable.
  * This implies that this particular offset (the last word of a block) can not be used directly as forwarding,
  * but also has to be handled by the fallback-table.
@@ -125,17 +126,15 @@ class FullGCForwardingImpl : public AllStatic {
   // and 0 for all other GCs.
   static constexpr int OFFSET_BITS_SHIFT = markWord::lock_shift + markWord::lock_bits;
 
-  // How many bits we use for the offset
+  // How many bits we use for the offset in the target window.
   static constexpr int NUM_OFFSET_BITS = AVAILABLE_LOW_BITS - OFFSET_BITS_SHIFT;
-  static constexpr size_t BLOCK_SIZE_WORDS = 1ll << NUM_OFFSET_BITS;
-  static constexpr int BLOCK_SIZE_BYTES_SHIFT = NUM_OFFSET_BITS + LogHeapWordSize;
-  static constexpr size_t MAX_OFFSET = BLOCK_SIZE_WORDS - 2;
+  static constexpr size_t MAX_OFFSET = (1LL << NUM_OFFSET_BITS) - 2;
   static constexpr uintptr_t OFFSET_MASK = right_n_bits(NUM_OFFSET_BITS) << OFFSET_BITS_SHIFT;
 
   // This offset bit-pattern indicates that the actual mapping is handled by the
   // fallback-table. This also implies that this cannot be used as a valid offset,
-  // and we must also use the fallback-table for mappings to the last word of a
-  // block.
+  // and we must also use the fallback-table for mappings to the last offset in the
+  // target window.
   static constexpr uintptr_t FALLBACK_PATTERN = right_n_bits(NUM_OFFSET_BITS);
   static constexpr uintptr_t FALLBACK_PATTERN_IN_PLACE = FALLBACK_PATTERN << OFFSET_BITS_SHIFT;
 
@@ -146,7 +145,7 @@ class FullGCForwardingImpl : public AllStatic {
 
   static size_t         _heap_start_region_bias;
   static size_t         _num_regions;
-  static uintptr_t      _region_mask;
+  static int            _block_size_bytes_shift;
 
   // The target base table memory.
   static HeapWord**     _bases_table;
